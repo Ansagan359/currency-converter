@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kursi — currency converter</title>
+<meta name="description" content="A fast currency converter with live rates (open.er-api.com, no key). Works offline with the last cached rates." />
+<style>
+  :root{--ink:#0a0a0b;--raised:#141417;--line:#26262b;--porcelain:#ece8e1;--dim:#a7a39c;--muted:#6b6b70;--iris:#6e56f7;--iris-b:#8b78ff;
+    --font:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px;font-family:var(--font);color:var(--porcelain);
+    background:radial-gradient(circle at 50% 20%,rgba(110,86,247,.14),transparent 60%),var(--ink);-webkit-font-smoothing:antialiased}
+  .card{width:min(430px,100%);background:var(--raised);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:14px}
+  h1{font-size:1.05rem;font-weight:600;display:flex;align-items:center;gap:10px}
+  h1 .mark{width:18px;height:18px;border:2px solid var(--porcelain);border-radius:4px;transform:rotate(45deg);position:relative;flex-shrink:0}
+  h1 .mark::after{content:"";position:absolute;inset:0;margin:auto;width:5px;height:5px;border-radius:50%;background:var(--iris)}
+  .row{display:grid;grid-template-columns:1fr 110px;gap:10px}
+  input,select{background:var(--ink);border:1px solid var(--line);border-radius:10px;color:var(--porcelain);padding:13px 14px;font:500 1.05rem var(--font);width:100%}
+  input:focus,select:focus{outline:none;border-color:var(--iris)}
+  .swap{align-self:center;background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:999px;width:38px;height:38px;cursor:pointer;font-size:1rem;transition:.25s}
+  .swap:hover{border-color:var(--iris);color:var(--iris-b);transform:rotate(180deg)}
+  .result{font:600 1.9rem var(--mono);letter-spacing:-.02em;color:var(--iris-b);min-height:2.4rem;word-break:break-all}
+  .meta{font:500 .68rem var(--mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .foot{font-size:.75rem;color:var(--muted)}
+  .foot a{color:var(--dim);text-decoration:none}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1><span class="mark"></span>Kursi — currency converter</h1>
+    <div class="row">
+      <input id="amount" type="number" min="0" step="any" value="100" aria-label="Amount" />
+      <select id="from" aria-label="From currency"></select>
+    </div>
+    <button class="swap" id="swap" title="Swap currencies" aria-label="Swap">⇅</button>
+    <div class="row">
+      <div class="result" id="result">—</div>
+      <select id="to" aria-label="To currency"></select>
+    </div>
+    <div class="meta"><span id="rateLine">loading rates…</span><span id="updated"></span></div>
+  </div>
+  <footer class="foot"><a href="https://github.com/Ansagan359/currency-converter" target="_blank" rel="noopener">Source on GitHub</a></footer>
+
+<script>
+(() => {
+  'use strict';
+  const KEY = 'kursi.rates.v1';
+  const CURRENCIES = ['USD', 'EUR', 'KZT', 'RUB', 'GBP', 'TRY', 'CNY', 'JPY', 'AED', 'KRW'];
+  const $ = (id) => document.getElementById(id);
+
+  let rates = null; // { base:'USD', rates:{...}, time: 'date string' }
+
+  for (const sel of [$('from'), $('to')]) {
+    sel.innerHTML = CURRENCIES.map((c) => '<option>' + c + '</option>').join('');
+  }
+  $('from').value = 'USD';
+  $('to').value = 'KZT';
+
+  function cached() {
+    try { return JSON.parse(localStorage.getItem(KEY)); } catch (_) { return null; }
+  }
+
+  async function loadRates() {
+    // Cached copy first so the app works offline / instantly.
+    rates = cached();
+    if (rates) render();
+    try {
+      const res = await fetch('https://open.er-api.com/v6/latest/USD');
+      const data = await res.json();
+      if (data && data.result === 'success') {
+        rates = { base: 'USD', rates: data.rates, time: data.time_last_update_utc };
+        try { localStorage.setItem(KEY, JSON.stringify(rates)); } catch (_) {}
+      }
+    } catch (_) { /* offline — cached rates keep working */ }
+    render();
+  }
+
+  function convert(amount, from, to) {
+    if (!rates || !rates.rates[from] || !rates.rates[to]) return null;
+    return amount / rates.rates[from] * rates.rates[to];
+  }
+
+  function render() {
+    const amount = parseFloat($('amount').value) || 0;
+    const from = $('from').value, to = $('to').value;
+    const value = convert(amount, from, to);
+    if (value == null) { $('result').textContent = '—'; $('rateLine').textContent = 'rates unavailable'; return; }
+    $('result').textContent = value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+    const one = convert(1, from, to);
+    $('rateLine').textContent = '1 ' + from + ' = ' + one.toLocaleString('en-US', { maximumFractionDigits: 4 }) + ' ' + to;
+    $('updated').textContent = rates.time ? 'updated ' + rates.time.slice(5, 16) : 'cached';
+  }
+
+  $('amount').addEventListener('input', render);
+  $('from').addEventListener('change', render);
+  $('to').addEventListener('change', render);
+  $('swap').addEventListener('click', () => {
+    const f = $('from').value;
+    $('from').value = $('to').value;
+    $('to').value = f;
+    render();
+  });
+
+  loadRates();
+})();
+</script>
+</body>
+</html>
